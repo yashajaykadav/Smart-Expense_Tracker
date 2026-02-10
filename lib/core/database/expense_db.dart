@@ -32,6 +32,27 @@ class ExpenseDatabase {
         paymentMode TEXT
       )
     ''');
+    
+    await db.execute('''
+    CREATE TABLE expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      amount REAL,
+      category TEXT,
+      note TEXT,
+      date TEXT,
+      paymentMode TEXT
+    )
+  ''');
+
+    // NEW: Category budgets table
+    await db.execute('''
+    CREATE TABLE category_budgets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT UNIQUE,
+      budget_amount REAL,
+      created_at TEXT
+    )
+  ''');
   }
 
   Future<int> insertExpense(Expense expense) async {
@@ -90,23 +111,28 @@ class ExpenseDatabase {
     return data;
   }
 
-  Future<double> getLastMonthTotal() async {
+Future<double> getLastMonthTotal() async {
   final db = await instance.database;
-  
+
   final now = DateTime.now();
-  final lastMonth = DateTime(now.year, now.month - 1, 1);
-  final lastMonthStart = '${lastMonth.year}-${lastMonth.month.toString().padLeft(2, '0')}-01';
-  final lastMonthEnd = '${lastMonth.year}-${lastMonth.month.toString().padLeft(2, '0')}-${DateTime(lastMonth.year, lastMonth.month + 1, 0).day.toString().padLeft(2, '0')}';
-  
+    final lastMonth = DateTime(now.year, now.month - 1);
+
+    final start =
+        '${lastMonth.year}-${lastMonth.month.toString().padLeft(2, '0')}-01';
+    final end = '${now.year}-${now.month.toString().padLeft(2, '0')}-01';
+
   final result = await db.rawQuery('''
-    SELECT SUM(amount) as total 
-    FROM expenses 
-    WHERE date BETWEEN ? AND ?
-  ''', [lastMonthStart, lastMonthEnd]);
-  
-  final total = result.first['total'] as double?;
-  return total ?? 0.0;
+    SELECT SUM(amount) as total FROM expenses
+    WHERE date >= ? AND date < ?
+  ''',
+      [start, end],
+    );
+
+    return result.first['total'] == null
+        ? 0.0
+        : (result.first['total'] as num).toDouble();
 }
+
 Future<Map<String, double>> getPaymentModeWiseTotals() async {
   final db = await instance.database;
   
@@ -151,4 +177,110 @@ Future<double> getMonthOverMonthGrowth() async {
   
   return ((currentTotal - lastTotal) / lastTotal * 100);
 }
+
+Future<Map<String, double>> getCategoryWiseTotal() async {
+    final db = await database;
+
+    final result = await db.rawQuery('''
+    SELECT category, SUM(amount) as total
+    FROM expenses
+    WHERE strftime('%Y-%m', date) = strftime('%Y-%m', 'now')
+    GROUP BY category
+  ''');
+
+    Map<String, double> data = {};
+
+    for (var row in result) {
+      data[row['category'] as String] = (row['total'] as num).toDouble();
+    }
+
+    return data;
+  }
+
+  // Category budget methods
+  Future<void> setCategoryBudget(String category, double budget) async {
+    final db = await instance.database;
+
+    await db.insert('category_budgets', {
+      'category': category,
+      'budget_amount': budget,
+      'created_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<double?> getCategoryBudget(String category) async {
+    final db = await instance.database;
+
+    final result = await db.query(
+      'category_budgets',
+      where: 'category = ?',
+      whereArgs: [category],
+    );
+
+    if (result.isNotEmpty) {
+      return result.first['budget_amount'] as double?;
+    }
+    return null;
+  }
+
+  Future<Map<String, double>> getAllCategoryBudgets() async {
+    final db = await instance.database;
+
+    final result = await db.query('category_budgets');
+
+    Map<String, double> budgets = {};
+    for (var row in result) {
+      budgets[row['category'] as String] = (row['budget_amount'] as num)
+          .toDouble();
+    }
+    return budgets;
+  }
+
+  // Get category totals for current month
+  Future<Map<String, double>> getCurrentMonthCategoryTotals() async {
+    final db = await instance.database;
+
+    final now = DateTime.now();
+    final monthPattern = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+
+    final result = await db.rawQuery(
+      '''
+    SELECT category, SUM(amount) as total
+    FROM expenses
+    WHERE date LIKE ?
+    GROUP BY category
+  ''',
+      ['$monthPattern%'],
+    );
+
+    Map<String, double> totals = {};
+    for (var row in result) {
+      totals[row['category'] as String] = (row['total'] as num).toDouble();
+    }
+    return totals;
+  }
+
+  Future<Map<String, double>> getCurrentMonthCategoryWiseExpenses() async {
+    final db = await instance.database;
+
+    final now = DateTime.now();
+    final monthPattern = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+
+    final result = await db.rawQuery(
+      '''
+    SELECT category, SUM(amount) as total
+    FROM expenses
+    WHERE date LIKE ?
+    GROUP BY category
+    ORDER BY total DESC
+  ''',
+      ['$monthPattern%'],
+    );
+
+    Map<String, double> data = {};
+    for (var row in result) {
+      data[row['category'] as String] = (row['total'] as num).toDouble();
+    }
+    return data;
+  }
 }

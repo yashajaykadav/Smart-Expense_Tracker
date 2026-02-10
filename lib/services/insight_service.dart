@@ -1,9 +1,90 @@
 import 'package:smart_expense_tracker/core/database/expense_db.dart';
+import 'package:smart_expense_tracker/services/alert_service.dart';
 
 class InsightService {
   final ExpenseDatabase _db = ExpenseDatabase.instance;
+  late final AlertService _alertService;
 
-  // Insight 1: Top Category
+  InsightService() {
+    _initializeAlertService();
+  }
+
+  Future<void> _initializeAlertService() async {
+    _alertService = await AlertService.create();
+  }
+
+  Future<List<Map<String, dynamic>>> getAllInsights({
+    double? monthlyBudget,
+  }) async {
+    final List<Map<String, dynamic>> insights = [];
+
+    final spendingInsights = await _getSpendingInsights();
+    insights.addAll(spendingInsights);
+
+    if (monthlyBudget != null && monthlyBudget > 0) {
+      final monthlyTotal = await _db.getCurrentMonthTotal();
+      final budgetAlerts = await _alertService.checkBudgetAlerts(
+        total: monthlyTotal,
+        budget: monthlyBudget,
+      );
+
+      insights.insertAll(0, budgetAlerts);
+    }
+
+    insights.sort((a, b) {
+      final priorityA = a['priority'] as int? ?? 0;
+      final priorityB = b['priority'] as int? ?? 0;
+      return priorityB.compareTo(priorityA);
+    });
+
+    return insights;
+  }
+
+  Future<List<Map<String, dynamic>>> _getSpendingInsights() async {
+    return [
+      {
+        'title': 'Top Spending Category',
+        'insight': await getTopCategoryInsight(),
+        'icon': '📊',
+        'color': 0xFF4CAF50,
+        'priority': 0,
+        'type': 'insight',
+      },
+      {
+        'title': 'Monthly Comparison',
+        'insight': await getMonthOverMonthInsight(),
+        'icon': '📈',
+        'color': 0xFF2196F3,
+        'priority': 0,
+        'type': 'insight',
+      },
+      {
+        'title': 'Payment Habit',
+        'insight': await getPaymentModeInsight(),
+        'icon': '💳',
+        'color': 0xFF9C27B0,
+        'priority': 0,
+        'type': 'insight',
+      },
+      {
+        'title': 'Spending Pattern',
+        'insight': await getSpendingPatternInsight(),
+        'icon': '⏰',
+        'color': 0xFFFF9800,
+        'priority': 0,
+        'type': 'insight',
+      },
+      {
+        'title': 'Category Focus',
+        'insight': await getCategoryDistributionInsight(),
+        'icon': '🎯',
+        'color': 0xFFF44336,
+        'priority': 0,
+        'type': 'insight',
+      },
+    ];
+  }
+
   Future<String> getTopCategoryInsight() async {
     final categoryData = await _db.getCurrentMonthCategoryWiseExpenses();
     
@@ -19,8 +100,7 @@ class InsightService {
     
     return 'You spent most on **$topCategory** this month (₹${topAmount.toStringAsFixed(2)}).';
   }
-
-  // Insight 2: Month-over-Month Comparison
+  
   Future<String> getMonthOverMonthInsight() async {
     final currentTotal = await _db.getCurrentMonthTotal();
     final lastTotal = await _db.getLastMonthTotal();
@@ -43,8 +123,7 @@ class InsightService {
       return 'Your spending is exactly the same as last month.';
     }
   }
-
-  // Insight 3: Payment Mode Habit
+  
   Future<String> getPaymentModeInsight() async {
     final paymentData = await _db.getCurrentMonthPaymentModeTotals();
     
@@ -62,8 +141,7 @@ class InsightService {
     
     return '**$topMethod** is your most used payment method (${percentage.toStringAsFixed(1)}% of expenses).';
   }
-
-  // Insight 4: Spending Pattern (Time-based)
+  
   Future<String> getSpendingPatternInsight() async {
     final currentTotal = await _db.getCurrentMonthTotal();
     final dailyAverage = await _getDailyAverage();
@@ -80,8 +158,7 @@ class InsightService {
     
     return 'Track your daily spending to see patterns.';
   }
-
-  // Insight 5: Category Distribution Insight
+  
   Future<String> getCategoryDistributionInsight() async {
     final categoryData = await _db.getCurrentMonthCategoryWiseExpenses();
     
@@ -99,8 +176,7 @@ class InsightService {
     
     return 'Your top two spending categories are **$topCategory** and **$secondCategory**.';
   }
-
-  // Helper method for daily average
+  
   Future<double> _getDailyAverage() async {
     final db = await _db.database;
     final now = DateTime.now();
@@ -117,40 +193,14 @@ class InsightService {
     
     return days > 0 ? total / days : 0.0;
   }
+  
+  // Get alert status
+  Future<Map<String, dynamic>> getAlertStatus() async {
+    return await _alertService.getAlertStatus();
+  }
 
-  // Get all insights at once
-  Future<List<Map<String, dynamic>>> getAllInsights() async {
-    return [
-      {
-        'title': 'Top Spending Category',
-        'insight': await getTopCategoryInsight(),
-        'icon': '📊',
-        'color': 0xFF4CAF50, // Green
-      },
-      {
-        'title': 'Monthly Comparison',
-        'insight': await getMonthOverMonthInsight(),
-        'icon': '📈',
-        'color': 0xFF2196F3, // Blue
-      },
-      {
-        'title': 'Payment Habit',
-        'insight': await getPaymentModeInsight(),
-        'icon': '💳',
-        'color': 0xFF9C27B0, // Purple
-      },
-      {
-        'title': 'Spending Pattern',
-        'insight': await getSpendingPatternInsight(),
-        'icon': '⏰',
-        'color': 0xFFFF9800, // Orange
-      },
-      {
-        'title': 'Category Focus',
-        'insight': await getCategoryDistributionInsight(),
-        'icon': '🎯',
-        'color': 0xFFF44336, // Red
-      },
-    ];
+  // Reset alerts
+  Future<void> resetAlerts() async {
+    await _alertService.resetAllAlerts();
   }
 }

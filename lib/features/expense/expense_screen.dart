@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_expense_tracker/core/database/expense_db.dart';
+import 'package:smart_expense_tracker/core/widgets/budget_progress_bar.dart';
+import 'package:smart_expense_tracker/core/widgets/category_budget_bar.dart';
 import 'package:smart_expense_tracker/features/expense/add_expense_screen.dart';
 import 'package:smart_expense_tracker/models/expense_model.dart';
 
@@ -13,162 +15,276 @@ class ExpenseScreen extends StatefulWidget {
 
 class _ExpenseScreenState extends State<ExpenseScreen> {
   List<Expense> expenses = [];
-  double? monthlyBudget;
+  Map<String, double> categorySpent = {};
+  Map<String, double> categoryBudgets = {};
+  double monthlyBudget = 0;
   double monthlyTotal = 0;
-  bool _show80Alert = false;
-  bool _show100Alter = false;
 
   @override
   void initState() {
     super.initState();
-    loadExpenses();
+    _refreshData();
   }
 
-  Future<void> loadExpenses() async {
-    final data = await ExpenseDatabase.instance.getAllExpenses();
-    final pref = await SharedPreferences.getInstance();
-    final budget = pref.getDouble(
-      'monthly_budget',
-    ); 
+  Future<void> _refreshData() async {
+    final prefs = await SharedPreferences.getInstance();
+    final allExpenses = await ExpenseDatabase.instance.getAllExpenses();
+    final catTotals = await ExpenseDatabase.instance.getCategoryWiseTotal();
     final total = await ExpenseDatabase.instance.getCurrentMonthTotal();
-    setState(() {
-      expenses = data;
-      monthlyBudget = budget;
-      monthlyTotal = total;
-    });
+    final budget = prefs.getDouble('monthly_budget') ?? 0;
 
-    if (monthlyBudget != null) {
-      if (monthlyTotal >= monthlyBudget! && !_show100Alter) {
-        _show100Alter = true;
-        _show80Alert = true;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Budget exceeded!"),
-            backgroundColor: Colors.red,
-          ),
-        );
-      } else if (monthlyTotal >= monthlyBudget! * 0.8 && !_show80Alert) {
-        _show80Alert = true;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content:Text('You have Exceeded 80% of Budget'),
-          backgroundColor: Colors.orangeAccent,
-          ),
-        );
-      }
+    // Load individual category budgets
+    Map<String, double> budgets = {};
+    for (String cat in catTotals.keys) {
+      budgets[cat] = prefs.getDouble('cat_budget_$cat') ?? 0.0;
     }
+
+    if (!mounted) return;
+    setState(() {
+      expenses = allExpenses;
+      categorySpent = catTotals;
+      categoryBudgets = budgets;
+      monthlyTotal = total;
+      monthlyBudget = budget;
+    });
+  }
+
+  Future<void> _setCategoryBudget(String category) async {
+    final controller = TextEditingController();
+    final current = categoryBudgets[category] ?? 0;
+    if (current > 0) controller.text = current.toStringAsFixed(0);
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Set Limit: $category'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            prefixText: '₹ ',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final val = double.tryParse(controller.text);
+              if (val != null) {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setDouble('cat_budget_$category', val);
+                if (mounted) Navigator.pop(ctx);
+                _refreshData();
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Expenses")),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          await Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const AddExpenseScreen()),
-          );
-          loadExpenses();
-        },
-        child: const Icon(Icons.add),
-      ),
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        backgroundColor: Colors.grey.shade100,
+        appBar: AppBar(
+          title: const Text("Dashboard"),
+          elevation: 0,
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: "Transactions"),
+              Tab(text: "Budgets"),
+            ],
+          ),
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () async {
+            await Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AddExpenseScreen()),
+            );
+            _refreshData();
+          },
+          label: const Text("Add Expense"),
+          icon: const Icon(Icons.add),
+        ),
+        body: Column(
+          children: [
+            // Top Summary Card
+            _buildSummaryCard(),
 
-      body: Column(
-        children: [
-          if (monthlyBudget != null)
-            Container(
-              padding: const EdgeInsets.all(15),
-              margin: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: monthlyTotal > monthlyBudget!
-                    ? Colors.red.shade100
-                    : monthlyTotal >= monthlyBudget! * 0.8
-                    ? Colors.orange.shade100
-                    : Colors.green.shade100,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Monthly Budget',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                      Text(
-                        '₹${monthlyBudget!.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        'Spent this month',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                      Text(
-                        '₹${monthlyTotal.toStringAsFixed(2)}',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: monthlyTotal > monthlyBudget!
-                              ? Colors.red
-                              : monthlyTotal >= monthlyBudget! * 0.8
-                              ? Colors.orange
-                              : Colors.green,
-                        ),
-                      ),
-                      Text(
-                        '${(monthlyTotal / monthlyBudget! * 100).toStringAsFixed(1)}% of budget',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+            // Tab View
+            Expanded(
+              child: TabBarView(
+                children: [_buildTransactionList(), _buildCategoryList()],
               ),
             ),
-          Expanded(
-            child: expenses.isEmpty
-                ? const Center(child: Text("No Expenses Yet"))
-                : ListView.builder(
-                    itemCount: expenses.length,
-                    itemBuilder: (context, index) {
-                      final e = expenses[index];
+          ],
+        ),
+      ),
+    );
+  }
 
-                      return ListTile(
-                        title: Text('₹${e.amount} - ${e.category}'),
-                        subtitle: Text(e.note),
-                        trailing: IconButton(
-                          onPressed: () async {
-                            await ExpenseDatabase.instance.deleteExpense(e.id!);
-                            loadExpenses();
-                          },
-                          icon: const Icon(Icons.delete),
-                        ),
-                      );
-                    },
-                  ),
+  Widget _buildSummaryCard() {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Total Spent",
+                    style: TextStyle(color: Colors.grey[600], fontSize: 14),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    "₹${monthlyTotal.toStringAsFixed(0)}",
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    "Monthly Limit",
+                    style: TextStyle(color: Colors.grey[600], fontSize: 14),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    "₹${monthlyBudget.toStringAsFixed(0)}",
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blueGrey,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          BudgetProgressBar(
+            spent: monthlyTotal,
+            budget: monthlyBudget > 0 ? monthlyBudget : 1,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransactionList() {
+    if (expenses.isEmpty) {
+      return const Center(
+        child: Text(
+          "No expenses this month",
+          style: TextStyle(color: Colors.grey),
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: expenses.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final e = expenses[index];
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: ListTile(
+            leading: CircleAvatar(
+              backgroundColor: Colors.blue.shade50,
+              child: const Icon(Icons.receipt_long, color: Colors.blue),
+            ),
+            title: Text(
+              e.category,
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(e.note.isEmpty ? 'No details' : e.note),
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  "-₹${e.amount}",
+                  style: const TextStyle(
+                    color: Colors.red,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                // Optional: Date could go here
+              ],
+            ),
+            onLongPress: () async {
+              await ExpenseDatabase.instance.deleteExpense(e.id!);
+              _refreshData();
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCategoryList() {
+    if (categorySpent.isEmpty) {
+      return const Center(
+        child: Text(
+          "No category data yet",
+          style: TextStyle(color: Colors.grey),
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10, left: 4),
+          child: Text(
+            "Tap a category to set its limit",
+            style: TextStyle(color: Colors.grey, fontSize: 12),
+          ),
+        ),
+        ...categorySpent.entries.map((entry) {
+          return GestureDetector(
+            onTap: () => _setCategoryBudget(entry.key),
+            child: CategoryBudgetBar(
+              category: entry.key,
+              spent: entry.value,
+              budget: categoryBudgets[entry.key] ?? 0.0,
+            ),
+          );
+        }),
+      ],
     );
   }
 }

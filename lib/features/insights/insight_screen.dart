@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:smart_expense_tracker/core/database/expense_db.dart';
 import 'package:smart_expense_tracker/services/insight_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class InsightScreen extends StatefulWidget {
   const InsightScreen({super.key});
@@ -11,19 +13,43 @@ class InsightScreen extends StatefulWidget {
 class _InsightScreenState extends State<InsightScreen> {
   final InsightService _insightService = InsightService();
   List<Map<String, dynamic>> insights = [];
+  Map<String, double> categoryTotals = {};
   bool isLoading = true;
+  double? monthlyBudget;
 
   @override
   void initState() {
     super.initState();
-    _loadInsights();
+    _loadMonthlyBudget();
+    loadCategoryData();
+  }
+
+  Future<void> _loadMonthlyBudget() async {
+    final prefs = await SharedPreferences.getInstance();
+    final budget = prefs.getDouble('monthly_budget');
+
+    setState(() {
+      monthlyBudget = budget;
+    });
+
+    await _loadInsights();
+  }
+
+  Future<void> loadCategoryData() async {
+    final data = await ExpenseDatabase.instance.getCategoryWiseTotal();
+
+    setState(() {
+      categoryTotals = data;
+    });
   }
 
   Future<void> _loadInsights() async {
     setState(() => isLoading = true);
-    
-    final data = await _insightService.getAllInsights();
-    
+
+    final data = await _insightService.getAllInsights(
+      monthlyBudget: monthlyBudget,
+    );
+
     setState(() {
       insights = data;
       isLoading = false;
@@ -31,12 +57,21 @@ class _InsightScreenState extends State<InsightScreen> {
   }
 
   Widget _buildInsightCard(Map<String, dynamic> insight) {
+    final type = insight['type'] as String? ?? 'insight';
+    final color = Color(insight['color'] as int);
+
     return Card(
       elevation: 3,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
+        side: type == 'critical'
+            ? BorderSide(color: Colors.red.shade300, width: 2)
+            : type == 'warning'
+            ? BorderSide(color: Colors.orange.shade300, width: 1.5)
+            : BorderSide.none,
       ),
       margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+      color: type == 'critical' ? Colors.red.shade50 : null,
       child: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
@@ -47,7 +82,7 @@ class _InsightScreenState extends State<InsightScreen> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: Color(insight['color'] as int).withOpacity(0.1),
+                    color: color.withOpacity(0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
@@ -59,10 +94,12 @@ class _InsightScreenState extends State<InsightScreen> {
                 Expanded(
                   child: Text(
                     insight['title'] as String,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
-                      color: Colors.black87,
+                      color: type == 'critical'
+                          ? Colors.red.shade800
+                          : Colors.black87,
                     ),
                   ),
                 ),
@@ -73,10 +110,27 @@ class _InsightScreenState extends State<InsightScreen> {
               insight['insight'] as String,
               style: TextStyle(
                 fontSize: 14,
-                color: Colors.grey.shade800,
+                color: type == 'critical'
+                    ? Colors.red.shade800
+                    : Colors.grey.shade800,
                 height: 1.4,
               ),
             ),
+            if (type == 'critical' || type == 'warning') ...[
+              const SizedBox(height: 12),
+              Divider(color: Colors.grey.shade300, height: 1),
+              const SizedBox(height: 8),
+              Text(
+                type == 'critical'
+                    ? '💡 Tip: Review your recent expenses and pause non-essential spending'
+                    : '💡 Tip: Monitor daily spending and avoid impulse purchases',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Colors.grey.shade600,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -88,11 +142,7 @@ class _InsightScreenState extends State<InsightScreen> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.analytics_outlined,
-            size: 80,
-            color: Colors.grey.shade400,
-          ),
+          Icon(Icons.analytics_outlined, size: 80, color: Colors.grey.shade400),
           const SizedBox(height: 20),
           const Text(
             'No insights yet',
@@ -105,10 +155,7 @@ class _InsightScreenState extends State<InsightScreen> {
           const SizedBox(height: 10),
           Text(
             'Add some expenses to get personalized insights',
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.grey.shade600,
-            ),
+            style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 20),
@@ -148,109 +195,94 @@ class _InsightScreenState extends State<InsightScreen> {
                   SizedBox(height: 16),
                   Text(
                     'Analyzing your spending patterns...',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.grey,
-                    ),
+                    style: TextStyle(fontSize: 14, color: Colors.grey),
                   ),
                 ],
               ),
             )
           : insights.isEmpty
-              ? _buildEmptyState()
-              : RefreshIndicator(
-                  onRefresh: _loadInsights,
-                  child: ListView(
-                    children: [
-                      const SizedBox(height: 16),
-                      // Header Section
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+          ? _buildEmptyState()
+          : RefreshIndicator(
+              onRefresh: _loadInsights,
+              child: ListView(
+                children: [
+                  const SizedBox(height: 16),
+                  // Header Section
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Smart Insights',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.deepPurple.shade800,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Based on your spending patterns',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  // Stats Summary Card
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16.0,
+                      vertical: 8.0,
+                    ),
+                    child: Card(
+                      color: Colors.deepPurple.shade50,
+                      elevation: 2,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Row(
                           children: [
-                            Text(
-                              'Smart Insights',
-                              style: TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.deepPurple.shade800,
-                              ),
+                            Icon(
+                              Icons.auto_awesome,
+                              color: Colors.deepPurple.shade600,
+                              size: 24,
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Based on your spending patterns',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey.shade600,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                '${insights.length} personalized insights generated',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: Colors.deepPurple.shade800,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      // Stats Summary Card
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16.0, vertical: 8.0),
-                        child: Card(
-                          color: Colors.deepPurple.shade50,
-                          elevation: 2,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16.0),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.auto_awesome,
-                                  color: Colors.deepPurple.shade600,
-                                  size: 24,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Text(
-                                    '${insights.length} personalized insights generated',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.deepPurple.shade800,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      // Insights List
-                      const SizedBox(height: 8),
-                      ...insights.map(_buildInsightCard).toList(),
-                      // Footer Note
-                      Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: Text(
-                          'Insights are generated automatically based on your expense data. '
-                          'Check back regularly for updated analysis.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade600,
-                            fontStyle: FontStyle.italic,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                  // Insights List
+                  const SizedBox(height: 8),
+                  ...insights.map(_buildInsightCard),
+                ],
+              ),
+            ),
       // Floating Action Button for manual refresh
       floatingActionButton: FloatingActionButton(
         onPressed: _loadInsights,
         backgroundColor: Colors.deepPurple,
         foregroundColor: Colors.white,
-        child: const Icon(Icons.auto_awesome),
         tooltip: 'Generate Insights',
+        child: const Icon(Icons.auto_awesome),
       ),
     );
   }
